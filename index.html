@@ -287,14 +287,25 @@ function qscore(q) {
 }
 const answered = q => q.k === 'single' ? q.ans !== null : q.k === 'multi' ? q.ans.length === 3 : q.k === 'match' ? q.ans.every(x => x !== null) : q.k === 'read' ? q.ans.every(x => x !== null) : !!norm(q.ans);
 
-function pick(arr, n, used) {
-  const out = []; for (const it of shuffle(arr)) { if (out.length >= n) break; if (!used.has(it.id)) { out.push(it); used.add(it.id); } }
-  return out;
+/* Ротація: спершу завдання, які ще не траплялися або траплялися найдавніше. */
+const SEENK = LSK + '-seen';
+function seenLocal() { try { return JSON.parse(localStorage.getItem(SEENK)) || {}; } catch (e) { return {}; } }
+function seenMap() {
+  const m = seenLocal();
+  for (const a of ATT) for (const id of (a.wrong || []).concat(a.right || [])) if (!(m[id] >= a.ts)) m[id] = a.ts;
+  return m;
+}
+function markSeen(items) { const m = seenLocal(), now = Date.now(); items.forEach(it => { m[it.id] = now; }); try { localStorage.setItem(SEENK, JSON.stringify(m)); } catch (e) {} }
+const freshFirst = (arr, seen) => shuffle(arr).sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
+function pick(arr, n, used, seen) {
+  const out = []; for (const it of freshFirst(arr, seen)) { if (out.length >= n) break; if (!used.has(it.id)) { out.push(it); used.add(it.id); } }
+  return shuffle(out);
 }
 function buildTest() {
-  const P = pool(), used = new Set(), by = t => P.filter(i => i.t === t);
-  const singles = pick(by('single'), 13, used);
-  const parts = [singles.slice(0, 8), pick(by('multi'), 3, used), pick(by('match'), 3, used), pick(by('spell'), 6, used), singles.slice(8), pick(by('read'), 1, used)];
+  const P = pool(), used = new Set(), seen = seenMap(), by = t => P.filter(i => i.t === t);
+  const singles = pick(by('single'), 13, used, seen);
+  const parts = [singles.slice(0, 8), pick(by('multi'), 3, used, seen), pick(by('match'), 3, used, seen), pick(by('spell'), 6, used, seen), singles.slice(8), pick(by('read'), 1, used, seen)];
+  markSeen(parts.flat());
   const qs = parts.flat().map(prep); let n = 1;
   qs.forEach(q => { q.n = n; n += q.k === 'read' ? q.item.s.length : 1; });
   return qs;
@@ -708,9 +719,11 @@ function vPracticeMenu() {
      return `<button class="mode" style="min-height:96px" data-act="ptopic" data-t="${esc(t)}"><b>${esc(t)}</b><span>${n} завд.${x ? ' · ваш результат ' + Math.round(x.p * 100) + '%' : ''}</span></button>`; }).join('')}</div>
   </div>`;
 }
-function startPractice(list, title) {
+function startPractice(list, title, rotate = true) {
   if (!list.length) { toast('Немає завдань для цього вибору'); return; }
-  S.practice = { title, qs: shuffle(list).slice(0, 10).map(prep), cur: 0, checked: false };
+  const chosen = shuffle(rotate ? freshFirst(list, seenMap()).slice(0, 10) : shuffle(list).slice(0, 10));
+  markSeen(chosen);
+  S.practice = { title, qs: chosen.map(prep), cur: 0, checked: false };
   S.view = 'practice'; render(); scrollTo(0, 0);
 }
 function vPracticeRun() {
@@ -851,7 +864,7 @@ const ACT = {
     fb.crit.forEach((c, i) => { const v = $('#m' + k + i).value; if (v === '') ok = false; c.score = Math.max(0, Math.min(c.max, Math.round(+v || 0))); });
     if (!ok) { toast('Заповніть усі критерії'); return; } fb.total = fb.crit.reduce((s, c) => s + c.score, 0); fb.manual = false; fb.summary = 'Самооцінка.'; refreshResult(); },
   regrade: b => { const k = b.dataset.k, E = S.result.E; E[k].fb = { pending: true }; render(); (k === 'w' ? gradeWriting : gradeOral)(E); },
-  mistakes: () => { const ids = new Set(mistakeIds()); startPractice(pool().filter(i => ids.has(i.id)), 'Робота над помилками'); },
+  mistakes: () => { const ids = new Set(mistakeIds()); startPractice(pool().filter(i => ids.has(i.id)), 'Робота над помилками', false); },
   ptopic: b => { const t = b.dataset.t; startPractice(pool().filter(i => !t || i.topic === t), t || 'Усі теми'); },
   ptype: b => startPractice(pool().filter(i => i.t === b.dataset.t), 'Читання'),
   pfresh: () => { const ids = new Set(S.gen.fresh || []); startPractice(pool().filter(i => ids.has(i.id)), 'Нові завдання'); },
